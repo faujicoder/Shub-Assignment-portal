@@ -1,109 +1,84 @@
-import NextAuth from 'next-auth';
-import CredentialsProvider from 'next-auth/providers/credentials';
+import NextAuth from "next-auth";
+import CredentialsProvider from "next-auth/providers/credentials";
 
-async function refreshAccessToken(token) {
-  try {
-    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/token/refresh/`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        refreshToken: token.refreshToken,
-      }),
-    });
+// Debug logs (you can remove later)
+console.log("NEXTAUTH_SECRET:", process.env.NEXTAUTH_SECRET);
+console.log("API URL:", process.env.NEXT_PUBLIC_API_URL);
 
-    const refreshedTokens = await response.json();
-
-    if (!response.ok) {
-      throw refreshedTokens;
-    }
-
-    return {
-      ...token,
-      accessToken: refreshedTokens.accessToken,
-      accessTokenExpires: Date.now() + 5 * 60 * 1000, // 5 minutes
-      refreshToken: refreshedTokens.refreshToken ?? token.refreshToken,
-    };
-  } catch (error) {
-    console.error('Error refreshing token:', error);
-    return {
-      ...token,
-      error: 'RefreshAccessTokenError',
-    };
-  }
-}
-
-export const authOptions = {
+const handler = NextAuth({
   providers: [
     CredentialsProvider({
-      name: 'Credentials',
+      name: "Credentials",
       credentials: {
-        email: { label: 'Email', type: 'email' },
-        password: { label: 'Password', type: 'password' },
+        email: { label: "Email", type: "email" },
+        password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
         try {
-          const res = await fetch(`${process.env.API_URL}/api/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              email: credentials.email,
-              password: credentials.password,
-            }),
-          });
-          const data = await res.json();
-          if (res.ok && data.accessToken) {
+          // Fetch all users from your MockAPI register endpoint
+          const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/register`);
+
+          if (!res.ok) {
+            console.error("Failed to fetch users:", res.status);
+            return null;
+          }
+
+          const users = await res.json();
+          console.log("Fetched users count:", users.length);
+
+          // Find a matching user
+          const user = users.find(
+            (u) =>
+              u.email?.trim().toLowerCase() === credentials.email?.trim().toLowerCase() &&
+              String(u.password) === String(credentials.password)
+          );
+
+          if (user) {
+            console.log("✅ Login successful for:", user.email);
+            // Ensure the user object has a role
             return {
-              id: data.user.id,
-              email: data.user.email,
-              name: data.user.username,
-              role: data.user.role,
-              accessToken: data.accessToken,
-              refreshToken: data.refreshToken,
+              id: user.id,
+              name: user.name || user.email,
+              email: user.email,
+              role: user.role || "student", // Default to student if not set
             };
           }
+
+          console.warn("❌ Invalid email or password");
           return null;
         } catch (error) {
+          console.error("Authorize error:", error);
           return null;
         }
       },
     }),
   ],
+
   callbacks: {
-    async jwt({ token, user, trigger }) {
+    // Add role to the JWT
+    async jwt({ token, user }) {
       if (user) {
-        // Initial sign in
-        token.accessToken = user.accessToken;
-        token.refreshToken = user.refreshToken;
         token.role = user.role;
-        token.username = user.name; // Store username from user.name
-        token.accessTokenExpires = Date.now() + 5 * 60 * 1000; // 5 minutes
+        token.name = user.name;
+        token.email = user.email;
       }
-
-      // Return previous token if the access token has not expired yet
-      // Refresh token 30 seconds before expiration to ensure smooth operation
-      if (Date.now() < token.accessTokenExpires - 30 * 1000) {
-        return token;
-      }
-
-      // Access token is about to expire or has expired, try to update it
-      return refreshAccessToken(token);
+      return token;
     },
+
+    // Add role to the session
     async session({ session, token }) {
-      session.user.id = token.sub;
       session.user.role = token.role;
-      session.user.username = token.username; // Add username to session
-      session.accessToken = token.accessToken;
-      session.error = token.error;
+      session.user.name = token.name;
+      session.user.email = token.email;
       return session;
     },
   },
-  pages: {
-    signIn: '/login',
-  },
-  secret: process.env.NEXTAUTH_SECRET,
-};
 
-const handler = NextAuth(authOptions);
+  pages: {
+    signIn: "/login",
+  },
+
+  secret: process.env.NEXTAUTH_SECRET,
+});
+
 export { handler as GET, handler as POST };
